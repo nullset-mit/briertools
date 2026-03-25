@@ -4,9 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "briertools"
-version = "0.0.3"
-license = {text = "BSD-3-Clause"}
+version = "0.0.4"
+license = "BSD-3-Clause"
 description = "Mixture of Thresholds based Consequentialist Binary Classifier Evaluation"
+readme = "README.md"
 dependencies = [
     "numpy",
     "scikit-learn",
@@ -17,4 +18,7 @@ dependencies = [
 ]
 
 [tool.setuptools]
-packages = ["briertools"]
+
+[tool.setuptools.packages.find]
+include = ["briertools*"]
+exclude = ["briertools.tests*"]
