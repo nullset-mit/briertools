@@ -5,6 +5,14 @@ import scipy
 from sklearn.isotonic import IsotonicRegression
 from sklearn.metrics import make_scorer
 
+from briertools._power import (
+    InverseTsallisScorer,
+    PairwiseInverseTsallisScorer,
+    PairwiseLogLossScorer,
+    PseudosphericalScorer,
+)
+from briertools._top1 import UniformAverageTop1Scorer
+
 
 class MetricScorer(object):
     """
