@@ -57,6 +57,7 @@ class TestMulticlassScoring(unittest.TestCase):
         expected = [threshold_loss(p, i, exponent) for i in range(3)]
         losses = InverseTsallisScorer(exponent).pointwise_loss(range(3), np.tile(p, (3, 1)))
         assert_allclose(losses, expected, rtol=1e-8)
+
     def test_inverse_tsallis_confident_mistake(self):
         # The rival rounds to one, but its complement still has mass p_true.
         p_true = 1e-20
@@ -70,7 +71,6 @@ class TestMulticlassScoring(unittest.TestCase):
                 loss = InverseTsallisScorer(exponent).score([0], forecast)
                 assert_allclose(loss, expected, rtol=1e-12)
 
-    @unittest.expectedFailure  # The two antiderivative terms round to the same value.
     def test_inverse_tsallis_large_exponent(self):
         exponent = 1e155
         loss = InverseTsallisScorer(exponent).score([0], [[1.0, 1 / exponent]])
@@ -114,7 +114,6 @@ class TestMulticlassScoring(unittest.TestCase):
             expected = 1 - sum(1 / i for i in range(1, k + 1)) / k
             self.assertAlmostEqual(scorer.score([0], [np.full(k, 1 / k)]), expected, places=8)
 
-    @unittest.expectedFailure  # Direct quadrature misses this narrow tail.
     def test_top1_resolves_rare_errors(self):
         p = np.array([1 - 1e-8, 7e-9, 3e-9])
         r, s = p[0] / p[1:]
@@ -215,11 +214,9 @@ class TestMulticlassScoring(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertEqual(rule(**options).score([0], [[1, 0]]), 0)
 
-    @unittest.expectedFailure  # The sum can overflow even when the mean is finite.
     def test_finite_mean_of_large_recentered_losses(self):
         rule = PseudosphericalScorer(cost=[1e-308, 1])
-        with np.errstate(over="ignore"):
-            assert_allclose(rule.score([0, 0], [[0, 1], [0, 1]]), 1e308)
+        assert_allclose(rule.score([0, 0], [[0, 1], [0, 1]]), 1e308)
 
     def test_invalid_inputs(self):
         scorer = InverseTsallisScorer()

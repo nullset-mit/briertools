@@ -23,8 +23,18 @@ def _class_vector(name, values):
 
 def _weighted_loss(loss, log_weight):
     """Apply positive class weights without overflowing an intermediate ratio."""
+    if np.all(log_weight == 0):
+        return loss
     with np.errstate(divide="ignore", over="ignore"):
         return np.exp(np.log(loss) + log_weight)
+
+
+def _mean_loss(losses):
+    """Scale large losses when their sum could overflow before averaging."""
+    largest = losses.max()
+    if np.isfinite(largest) and largest > np.finfo(float).max / losses.size:
+        return float((losses / largest).mean() * largest)
+    return float(losses.mean())
 
 
 def _validate_forecasts(y_true, y_pred):
@@ -144,7 +154,7 @@ class _MulticlassScorer:
 
     def score(self, y_true, y_pred):
         """Return mean pointwise loss. Lower values are better."""
-        return float(self.pointwise_loss(y_true, y_pred).mean())
+        return _mean_loss(self.pointwise_loss(y_true, y_pred))
 
     def scorer(self, estimator, X, y_true):
         """Scikit-learn scoring callable. Higher values (lower loss) are better."""
