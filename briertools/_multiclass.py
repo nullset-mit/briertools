@@ -21,6 +21,12 @@ def _class_vector(name, values):
     return vector
 
 
+def _weighted_loss(loss, log_weight):
+    """Apply positive class weights without overflowing an intermediate ratio."""
+    with np.errstate(divide="ignore", over="ignore"):
+        return np.exp(np.log(loss) + log_weight)
+
+
 def _validate_forecasts(y_true, y_pred):
     """Return integer class indices and a two-dimensional probability matrix."""
     p = np.asarray(y_pred, dtype=float)
@@ -53,36 +59,31 @@ class _ForecastBatch:
     """
 
     labels: np.ndarray
-    probabilities: np.ndarray
+    log_prob: np.ndarray
     prior: np.ndarray
-    reference_prior: np.ndarray
-    cost: np.ndarray
+    log_reference_prior: np.ndarray
+    log_cost: np.ndarray
 
     @property
-    def prior_ratio(self):
-        return self.prior / self.reference_prior
+    def _log_prior_ratio(self):
+        return np.log(self.prior) - self.log_reference_prior
 
     @property
-    def adjusted_mass(self):
-        return self.probabilities * (self.prior_ratio / self.cost)
+    def adjusted_logits(self):
+        return self.log_prob + (self._log_prior_ratio - self.log_cost)
 
     @property
-    def adjusted_probabilities(self):
-        mass = self.adjusted_mass
-        return mass / mass.sum(axis=1, keepdims=True)
-
-    @property
-    def evidence(self):
+    def log_evidence(self):
         """Top-1 draws the target mix separately via the Gamma weights."""
-        return self.probabilities / (self.reference_prior * self.cost)
+        return self.log_prob - (self.log_reference_prior + self.log_cost)
 
     @property
-    def outcome_weights(self):
-        return self.prior_ratio[self.labels] / self.cost[self.labels]
+    def outcome_log_weights(self):
+        return (self._log_prior_ratio - self.log_cost)[self.labels]
 
     @property
-    def competitor_weights(self):
-        return self.prior_ratio[self.labels, None] * self.cost
+    def competitor_log_weights(self):
+        return self._log_prior_ratio[self.labels, None] + self.log_cost
 
 
 class _MulticlassScorer:
@@ -131,7 +132,14 @@ class _MulticlassScorer:
         reference_prior = uniform if self.reference_prior is None else self.reference_prior
         cost = np.ones(n_classes) if self.cost is None else self.cost
         exponent = n_classes if self.exponent is None else self.exponent
-        batch = _ForecastBatch(y, p, prior, reference_prior, cost)
+        with np.errstate(divide="ignore"):
+            batch = _ForecastBatch(
+                labels=y,
+                log_prob=np.log(p),
+                prior=prior,
+                log_reference_prior=np.log(reference_prior),
+                log_cost=np.log(cost),
+            )
         return self._loss(batch, exponent)
 
     def score(self, y_true, y_pred):

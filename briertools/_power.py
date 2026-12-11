@@ -1,22 +1,45 @@
 """Power-family proper losses on multiclass probability forecasts."""
 
 import numpy as np
+from scipy.special import expit, logsumexp
 
-from ._multiclass import _MulticlassScorer
+from ._multiclass import _MulticlassScorer, _weighted_loss
 
 
-def _rival_loss(complement, exponent):
+def _log_complements(logits):
+    """Return log(1 - p) for each class.
+
+    Only the most likely class can have p above 1/2, so only its complement
+    risks rounding to zero. For that class, sum the other probabilities in
+    log space instead.
+    """
+    centered = logits - logits.max(axis=1, keepdims=True)
+    log_p = centered - logsumexp(centered, axis=1, keepdims=True)
+    with np.errstate(divide="ignore"):
+        log_complement = np.log1p(-np.exp(log_p))
+
+    data_idx = np.arange(len(log_p))
+    top_idx = np.argmax(log_p, axis=1)
+    log_p_no_top = log_p.copy()
+    log_p_no_top[data_idx, top_idx] = -np.inf
+    log_complement[data_idx, top_idx] = logsumexp(log_p_no_top, axis=1)
+    return log_complement
+
+
+def _rival_loss(log_complement, exponent):
     """Loss on a rival class with probability p, given complement = 1 - p.
 
     This is the integral of t (1 - t)^(a - 2) from 0 to p, the incomplete beta B(p; 2, a - 1).
     Writing t = 1 - (1 - t) leaves two powers of (1 - t) to integrate.
     Callers handle the logarithmic case a = 1.
     """
-    with np.errstate(divide="ignore"):
-        return (
-            (1 - complement ** (exponent - 1)) / (exponent - 1)
-            - (1 - complement**exponent) / exponent
-        )
+    loss = (
+        np.expm1(exponent * log_complement) / exponent
+        - np.expm1((exponent - 1) * log_complement) / (exponent - 1)
+    )
+    # The integral is nonnegative, but the subtraction can round below zero.
+    return np.maximum(loss, 0)
+
 
 class InverseTsallisScorer(_MulticlassScorer):
     """Tsallis power divergence on the complements of the class probabilities.
@@ -27,21 +50,20 @@ class InverseTsallisScorer(_MulticlassScorer):
     """
 
     def _loss(self, batch, exponent):
-        probabilities = batch.adjusted_probabilities
-        complements = 1 - probabilities
+        log_complements = _log_complements(batch.adjusted_logits)
         data_idx = np.arange(len(batch.labels))
-        true_complement = complements[data_idx, batch.labels]
+        log_true_complement = log_complements[data_idx, batch.labels]
         # A complement of one gives zero contribution to the false-class sum.
-        complements[data_idx, batch.labels] = 1
+        log_complements[data_idx, batch.labels] = 0
         if exponent == 1:
-            with np.errstate(divide="ignore"):
-                loss = -np.log(complements).sum(axis=1)
+            loss = -log_complements.sum(axis=1)
         else:
-            true_class_loss = true_complement**exponent / exponent
-            rival_loss = _rival_loss(complements, exponent).sum(axis=1)
+            true_class_loss = np.exp(exponent * log_true_complement) / exponent
+            rival_loss = _rival_loss(log_complements, exponent).sum(axis=1)
             loss = true_class_loss + rival_loss
-        n_rivals = probabilities.shape[1] - 1
-        return (n_rivals) * loss * batch.outcome_weights
+        n_rivals = log_complements.shape[1] - 1
+        log_weight = np.log(n_rivals) + batch.outcome_log_weights
+        return _weighted_loss(loss, log_weight)
 
 
 class PseudosphericalScorer(_MulticlassScorer):
@@ -54,11 +76,13 @@ class PseudosphericalScorer(_MulticlassScorer):
     min_exponent = 1
 
     def _loss(self, batch, exponent):
-        probabilities = batch.adjusted_probabilities
-        true_probability = probabilities[np.arange(len(batch.labels)), batch.labels]
-        norm = np.linalg.norm(probabilities, ord=exponent, axis=1)
-        loss = 1 - (true_probability / norm) ** (exponent - 1)
-        return loss * batch.outcome_weights
+        logits = batch.adjusted_logits
+        centered = logits - logits.max(axis=1, keepdims=True)
+        true_logit = centered[np.arange(len(batch.labels)), batch.labels]
+        with np.errstate(over="ignore"):
+            log_norm = np.logaddexp.reduce(exponent * centered, axis=1) / exponent
+            log_credit = (exponent - 1) * (true_logit - log_norm)
+        return _weighted_loss(-np.expm1(log_credit), batch.outcome_log_weights)
 
 
 class PairwiseInverseTsallisScorer(_MulticlassScorer):
@@ -73,23 +97,22 @@ class PairwiseInverseTsallisScorer(_MulticlassScorer):
     default_exponent = 2
 
     def _loss(self, batch, exponent):
-        mass = batch.adjusted_mass
+        logits = batch.adjusted_logits
         data_idx = np.arange(len(batch.labels))
-        true_mass = mass[data_idx, batch.labels, None]
-        # true_mass + false_mass
-        pair_mass = true_mass + mass
-        true_share = np.divide(true_mass, pair_mass, out=np.full_like(mass, 0.5), where=pair_mass != 0)
-        rival_share = 1 - true_share
+        true_logit = logits[data_idx, batch.labels, None]
+        both_zero = np.isneginf(logits) & np.isneginf(true_logit)
+        rival_log_odds = np.subtract(logits, true_logit, out=np.zeros_like(logits), where=~both_zero)
         if exponent == 1:
-            with np.errstate(divide="ignore"):
-                pair_losses = -np.log(true_share)
+            pair_losses = np.logaddexp(0, rival_log_odds)
         elif exponent == 2:
-            pair_losses = (rival_share) ** 2
+            pair_losses = expit(rival_log_odds) ** 2
         else:
-            # true share is complement to rival_share
-            pair_losses = (rival_share)**exponent / exponent + _rival_loss(true_share, exponent)
+            log_rival_share = -np.logaddexp(0, -rival_log_odds)
+            log_true_share = -np.logaddexp(0, rival_log_odds)
+            true_loss = np.exp(exponent * log_rival_share) / exponent
+            pair_losses = true_loss + _rival_loss(log_true_share, exponent)
         pair_losses[data_idx, batch.labels] = 0
-        return (pair_losses * batch.competitor_weights).sum(axis=1)
+        return _weighted_loss(pair_losses, batch.competitor_log_weights).sum(axis=1)
 
 
 class PairwiseLogLossScorer(PairwiseInverseTsallisScorer):

@@ -41,7 +41,7 @@ def threshold_loss(probabilities, label, exponent):
 class TestMulticlassScoring(unittest.TestCase):
     def test_inverse_tsallis_thresholds(self):
         p = np.array([0.55, 0.3, 0.15])
-        for exponent in (None, 0.7, 1, 2.3):
+        for exponent in (None, 0.7, 1, 1 + 1e-10, 2.3):
             with self.subTest(exponent=exponent):
                 scorer = InverseTsallisScorer(exponent=exponent)
                 expected = [threshold_loss(p, i, exponent or len(p)) for i in range(3)]
@@ -51,15 +51,12 @@ class TestMulticlassScoring(unittest.TestCase):
                     rtol=1e-8,
                 )
 
-    @unittest.expectedFailure  # The power antiderivative cancels near exponent one.
     def test_inverse_tsallis_thresholds_near_exponent_one(self):
         p = np.array([0.55, 0.3, 0.15])
         exponent = 1 + 1e-10
         expected = [threshold_loss(p, i, exponent) for i in range(3)]
         losses = InverseTsallisScorer(exponent).pointwise_loss(range(3), np.tile(p, (3, 1)))
         assert_allclose(losses, expected, rtol=1e-8)
-
-    @unittest.expectedFailure  # The rival's complement rounds to zero.
     def test_inverse_tsallis_confident_mistake(self):
         # The rival rounds to one, but its complement still has mass p_true.
         p_true = 1e-20
@@ -73,7 +70,7 @@ class TestMulticlassScoring(unittest.TestCase):
                 loss = InverseTsallisScorer(exponent).score([0], forecast)
                 assert_allclose(loss, expected, rtol=1e-12)
 
-    @unittest.expectedFailure  # Rounding 1 - p to one erases the loss.
+    @unittest.expectedFailure  # The two antiderivative terms round to the same value.
     def test_inverse_tsallis_large_exponent(self):
         exponent = 1e155
         loss = InverseTsallisScorer(exponent).score([0], [[1.0, 1 / exponent]])
@@ -212,13 +209,11 @@ class TestMulticlassScoring(unittest.TestCase):
             PairwiseLogLossScorer().score([0], [[smallest, 1]]), -np.log(smallest)
         )
 
-    @unittest.expectedFailure  # The prior ratio can overflow before weighting the loss.
     def test_perfect_report_under_extreme_recentering(self):
         options = dict(prior=[0.5, 0.5], reference_prior=[1e-310, 1], cost=[1e-200, 3])
         for rule in RULES:
             with self.subTest(rule=rule):
-                with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-                    self.assertEqual(rule(**options).score([0], [[1, 0]]), 0)
+                self.assertEqual(rule(**options).score([0], [[1, 0]]), 0)
 
     @unittest.expectedFailure  # The sum can overflow even when the mean is finite.
     def test_finite_mean_of_large_recentered_losses(self):
