@@ -8,6 +8,7 @@ from scipy.special import (
 )
 
 from ._multiclass import _MulticlassScorer, _weighted_loss
+from ._power import PseudosphericalScorer
 
 
 def _log_gamma_cdfs(shapes, log_cutoffs):
@@ -118,3 +119,34 @@ class UniformAverageTop1Scorer(_MulticlassScorer):
                     shapes[label] + 1, shapes[competitors], row[label] - row[competitors],
                 )
         return _weighted_loss(errors, batch.outcome_log_weights)
+
+
+class ApproximateUniformAverageTop1Scorer(PseudosphericalScorer):
+    """Approximate uniform-mix top-1 error with a pseudospherical loss.
+
+    Start with K independent rate-one exponential failure times. The first
+    failure takes 1/K time on average. By memorylessness, the remaining
+    K - 1 clocks are again exponential, so the next gap has mean 1/(K - 1).
+    Summing the gaps through the last failure gives H_K = sum(1/k, k=1..K)
+    as the expected maximum. The expected sum of all K times is K by linearity.
+
+    Dividing the times by their sum gives a uniform Dirichlet class mix
+    independent of that sum. Thus the expected maximum is the expected
+    largest share times K, so the expected largest share is H_K / K.
+    A uniform forecast ranks classes by share, making H_K / K its
+    average top-1 accuracy.
+
+    At a uniform forecast, pseudospherical credit is (1/K)**(1 - 1/exponent).
+    Equating this to H_K / K and taking logs gives
+    log(H_K) = log(K) / exponent, hence exponent = log(K) / log(H_K).
+    """
+
+    default_exponent = None  # Use the number of classes.
+
+    def __init__(self, *, cost=None, prior=None, reference_prior=None):
+        super().__init__(cost=cost, prior=prior, reference_prior=reference_prior)
+
+    def _loss(self, batch, n_classes):
+        harmonic_number = np.sum(1 / np.arange(1, n_classes + 1))
+        exponent = np.log(n_classes) / np.log(harmonic_number)
+        return super()._loss(batch, exponent)

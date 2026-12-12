@@ -11,7 +11,7 @@ from briertools._power import (
     PairwiseLogLossScorer,
     PseudosphericalScorer,
 )
-from briertools._top1 import UniformAverageTop1Scorer
+from briertools._top1 import ApproximateUniformAverageTop1Scorer, UniformAverageTop1Scorer
 
 
 class MetricScorer(object):

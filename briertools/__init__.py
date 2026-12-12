@@ -1,4 +1,5 @@
 from .scorers import (
+    ApproximateUniformAverageTop1Scorer,
     BrierScorer,
     DCAScorer,
     InverseTsallisScorer,
@@ -11,6 +12,7 @@ from .scorers import (
 )
 
 __all__ = [
+    "ApproximateUniformAverageTop1Scorer",
     "BrierScorer",
     "DCAScorer",
     "InverseTsallisScorer",

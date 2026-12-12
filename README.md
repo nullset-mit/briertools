@@ -16,6 +16,7 @@ The scorers differ in the decision they imagine:
 | `PairwiseInverseTsallisScorer` | A head-to-head call between the true class and each competitor | 2 (pairwise Brier) |
 | `PairwiseLogLossScorer` | The same head-to-head calls | 1 (pairwise log loss) |
 | `UniformAverageTop1Scorer` | A single top guess, averaged over random class mixes | 1 |
+| `ApproximateUniformAverageTop1Scorer` | A pseudospherical approximation to uniform-mix top-1 error | Set from the number of classes |
 | `PseudosphericalScorer` | None: the classic spherical score, kept for comparison | 2 |
 
 The exponent changes how the average is weighted. Start with the defaults.

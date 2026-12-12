@@ -7,6 +7,7 @@ from sklearn.dummy import DummyClassifier
 from sklearn.model_selection import cross_val_score
 
 from briertools import (
+    ApproximateUniformAverageTop1Scorer,
     InverseTsallisScorer,
     PairwiseInverseTsallisScorer,
     PairwiseLogLossScorer,
@@ -85,6 +86,26 @@ class TestMulticlassScoring(unittest.TestCase):
                 scorer = PseudosphericalScorer() if exponent == 2 else PseudosphericalScorer(exponent)
                 expected = 1 - (p / np.linalg.norm(p, ord=exponent)) ** (exponent - 1)
                 assert_allclose(scorer.pointwise_loss(range(3), np.tile(p, (3, 1))), expected)
+
+    def test_approximate_top1_matches_uniform_forecasts(self):
+        rule = ApproximateUniformAverageTop1Scorer()
+        exponents = []
+        for n_classes in range(2, 51):
+            p = np.full((1, n_classes), 1 / n_classes)
+            accuracy = 1 - rule.score([0], p)
+            harmonic = sum(1 / k for k in range(1, n_classes + 1))
+            self.assertAlmostEqual(accuracy, harmonic / n_classes, places=12)
+            exponents.append(1 / (1 + np.log(accuracy) / np.log(n_classes)))
+        self.assertAlmostEqual(exponents[0], 1.7095, places=4)
+        self.assertTrue(np.all(np.diff(exponents) > 0))
+
+    def test_approximate_top1_uses_pseudospherical_recentring(self):
+        options = dict(cost=[1, 2, 3], prior=[0.2, 0.5, 0.3], reference_prior=[0.5, 0.3, 0.2])
+        p = np.array([[0.5, 0.2, 0.3], [0.1, 0.7, 0.2]])
+        exponent = np.log(3) / np.log(1 + 1 / 2 + 1 / 3)
+        expected = PseudosphericalScorer(exponent, **options).pointwise_loss([0, 1], p)
+        actual = ApproximateUniformAverageTop1Scorer(**options).pointwise_loss([0, 1], p)
+        assert_allclose(actual, expected)
 
     def test_pairwise_formulas(self):
         p = np.array([0.5, 0.3, 0.2])
