@@ -3,6 +3,8 @@
 Scoring rules for probabilistic classifiers. For binary Brier, log-loss, and
 decision-curve examples, see the [demos](demo/).
 
+Source, issues and demos: <https://github.com/nullset-mit/briertools>.
+
 ## The idea
 
 A forecast is good if it leads to good decisions. Each multiclass scorer here imagines a decision someone could make with the forecast and reports its average cost, so **lower is better**.
